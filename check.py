@@ -1,106 +1,117 @@
 import json
 import os
+import urllib.error
 import urllib.request
 from bs4 import BeautifulSoup
 
-NTFY_TOPIC = "slajm-ps5-o2-7391"
-STATE_FILE = "state.json"
-
 URLS = {
-    "PS5 Slim + ovládače a stanica": "https://www.o2.sk/e-shop/produkt/sony-playstation-5-slim-plus-dualsense-white-plus-dobijacia-stanica",
+    "PS5 Slim": "https://www.o2.sk/e-shop/produkt/sony-playstation-5-d-chassis-slim",
     "PS5 Slim Digital": "https://www.o2.sk/e-shop/produkt/sony-playstation-5-digital-d-chassis-slim",
+}
+
+STATE_FILE = "state.json"
+NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "o2-ps5-monitor-sk")
+NTFY_URL = f"https://ntfy.sh/{NTFY_TOPIC}"
+
+OUT_OF_STOCK_PHRASES = [
+    "dočasne nedostupn",
+    "nedostupn",
+    "momentálne nedostupn",
+    "vypredan",
+    "nie je skladom",
+]
+
+IN_STOCK_PHRASES = [
+    "na sklade",
+    "skladom",
+    "ihneď k odberu",
+    "do 24 hodín",
+    "do 48 hodín",
+]
 
 
-
-def posli_notifikaciu(sprava: str, url: str):
-  req = urllib.request.Request(
-      f"https://ntfy.sh/{NTFY_TOPIC}",
-      data=sprava.encode("utf-8"),
-      headers={
-          "Title": "O2 PS5 – Zmena dostupnosti",
-          "Priority": "high",
-          "Click": url,
-      },
-  )
-  urllib.request.urlopen(req, timeout=15)
-
-
-def nacitaj_stav() -> dict:
-  if os.path.exists(STATE_FILE):
-    with open(STATE_FILE, "r", encoding="utf-8") as f:
-      return json.load(f)
-  return {}
+def fetch_page(url: str) -> str:
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/124.0.0.0 Safari/537.36"
+        ),
+        "Accept-Language": "sk-SK,sk;q=0.9,en;q=0.8",
+    }
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return resp.read().decode("utf-8", errors="ignore")
 
 
-def uloz_stav(stav: dict):
-  with open(STATE_FILE, "w", encoding="utf-8") as f:
-    json.dump(stav, f, ensure_ascii=False, indent=2)
+def detect_stock(html: str) -> str:
+    soup = BeautifulSoup(html, "html.parser")
+    text = " ".join(soup.get_text(" ", strip=True).lower().split())
+
+    for phrase in OUT_OF_STOCK_PHRASES:
+        if phrase in text:
+            return "out_of_stock"
+
+    for phrase in IN_STOCK_PHRASES:
+        if phrase in text:
+            return "in_stock"
+
+    return "unknown"
 
 
-def ziskaj_udaje(url: str) -> dict:
-  req = urllib.request.Request(
-      url,
-      headers={
-          "User-Agent": (
-              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-          )
-      },
-  )
-  html = urllib.request.urlopen(req, timeout=20).read().decode(
-      "utf-8", errors="ignore"
-  )
-  text = " ".join(BeautifulSoup(html, "html.parser").get_text().split())
-  lower = text.lower()
-
-  if "vypredané" in lower or "nie je skladom" in lower:
-    eshop = "nedostupne"
-  elif "skladom" in lower or "do košíka" in lower or "objednať" in lower:
-    eshop = "dostupne"
-  else:
-    eshop = "neznamy"
-
-  # Sem prídu konkrétne názvy pobočiek, keď sa napoja na ich zdroj dát/API
-  pobocky = []
-
-  return {
-      "eshop": eshop,
-      "pobocky": sorted(set(pobocky)),
-  }
+def load_state() -> dict:
+    if not os.path.exists(STATE_FILE):
+        return {}
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
 
 
-def main():
-  stary = nacitaj_stav()
-  novy = {}
-
-  for nazov, url in URLS.items():
-    aktualny = ziskaj_udaje(url)
-    novy[nazov] = aktualny
-
-    predch = stary.get(nazov)
-    if not predch:
-      continue
-
-    zmeny = []
-    if aktualny["eshop"] != predch["eshop"]:
-      zmeny.append(f"E-shop: {predch['eshop']} -> {aktualny['eshop']}")
-
-    stare_p = set(predch.get("pobocky", []))
-    nove_p = set(aktualny.get("pobocky", []))
-
-    pribudli = sorted(nove_p - stare_p)
-    zmizli = sorted(stare_p - nove_p)
-
-    if pribudli:
-      zmeny.append("Pribudli pobočky: " + ", ".join(pribudli))
-    if zmizli:
-      zmeny.append("Zmizli pobočky: " + ", ".join(zmizli))
-
-    if zmeny:
-      sprava = f"{nazov}\n" + "\n".join(zmeny) + f"\n{url}"
-      posli_notifikaciu(sprava, url)
-
-  uloz_stav(novy)
+def save_state(state: dict) -> None:
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2, ensure_ascii=False)
 
 
-if __name__ == "__main__":
-  main()
+def send_ntfy(title: str, message: str, url: str | None = None) -> None:
+    headers = {
+        "Title": title.encode("utf-8"),
+        "Priority": "high",
+    }
+    if url:
+        headers["Click"] = url
+
+    req = urllib.request.Request(
+        NTFY_URL,
+        data=message.encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            resp.read()
+    except urllib.error.URLError as e:
+        print(f"Chyba pri odosielaní ntfy notifikácie: {e}")
+
+
+def main() -> None:
+    previous_state = load_state()
+    current_state = {}
+
+    for name, url in URLS.items():
+        try:
+            html = fetch_page(url)
+            status = detect_stock(html)
+        except Exception as e:
+            print(f"[{name}] Chyba pri načítaní stránky: {e}")
+            status = previous_state.get(name, "unknown")
+
+        current_state[name] = status
+        old_status = previous_state.get(name)
+        print(f"[{name}] Stav: {status} (predošlý: {old_status})")
+
+        if status == "in_stock" and old_status != "in_stock":
+            send_ntfy(
+                title=f"SK
