@@ -8,9 +8,8 @@ STATE_FILE = "state.json"
 
 URLS = {
     "PS5 Slim + ovládače a stanica": "https://www.o2.sk/e-shop/produkt/sony-playstation-5-slim-plus-dualsense-white-plus-dobijacia-stanica",
-    "PS5 Slim Digital": "https://www.o2.sk/e-shop/produkt/sony-playstation-5-digital-d-chassis-slim
-    ",
-}
+    "PS5 Slim Digital": "https://www.o2.sk/e-shop/produkt/sony-playstation-5-digital-d-chassis-slim",
+
 
 
 def posli_notifikaciu(sprava: str, url: str):
