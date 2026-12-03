@@ -1,4 +1,12 @@
 {
-  "PS5 Slim": "unknown",
-  "PS5 Slim Digital": "unknown"
+  "PS5 Slim Digital": {
+    "status": "out_of_stock",
+    "eshop_in_stock": false,
+    "stores": []
+  },
+  "PS5 Slim Bundle": {
+    "status": "unknown",
+    "eshop_in_stock": false,
+    "stores": []
+  }
 }
