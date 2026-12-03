@@ -11,11 +11,14 @@ URLS = {
 
 STATE_FILE = "state.json"
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "o2-ps5-monitor-sk")
-NTFY_URL = f"https://ntfy.sh/{NTFY_TOPIC}"
+NTFY_URL = "https://ntfy.sh/" + NTFY_TOPIC
+TEST_NOTIFY = os.environ.get("TEST_NOTIFY", "").strip() == "1"
 
 OUT_OF_STOCK_PHRASES = [
+    "docasne nedostupn",
     "dočasne nedostupn",
     "nedostupn",
+    "momentalne nedostupn",
     "momentálne nedostupn",
     "vypredan",
     "nie je skladom",
@@ -24,13 +27,16 @@ OUT_OF_STOCK_PHRASES = [
 IN_STOCK_PHRASES = [
     "na sklade",
     "skladom",
+    "ihned k odberu",
     "ihneď k odberu",
+    "do 24 hodin",
     "do 24 hodín",
+    "do 48 hodin",
     "do 48 hodín",
 ]
 
 
-def fetch_page(url: str) -> str:
+def fetch_page(url):
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -44,7 +50,7 @@ def fetch_page(url: str) -> str:
         return resp.read().decode("utf-8", errors="ignore")
 
 
-def detect_stock(html: str) -> str:
+def detect_stock(html):
     soup = BeautifulSoup(html, "html.parser")
     text = " ".join(soup.get_text(" ", strip=True).lower().split())
 
@@ -59,23 +65,25 @@ def detect_stock(html: str) -> str:
     return "unknown"
 
 
-def load_state() -> dict:
+def load_state():
     if not os.path.exists(STATE_FILE):
         return {}
     try:
         with open(STATE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-            return data if isinstance(data, dict) else {}
+            if isinstance(data, dict):
+                return data
+            return {}
     except Exception:
         return {}
 
 
-def save_state(state: dict) -> None:
+def save_state(state):
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(state, f, indent=2, ensure_ascii=False)
 
 
-def send_ntfy(title: str, message: str, url: str | None = None) -> None:
+def send_ntfy(title, message, url=None):
     headers = {
         "Title": title.encode("utf-8"),
         "Priority": "high",
@@ -85,33 +93,4 @@ def send_ntfy(title: str, message: str, url: str | None = None) -> None:
 
     req = urllib.request.Request(
         NTFY_URL,
-        data=message.encode("utf-8"),
-        headers=headers,
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            resp.read()
-    except urllib.error.URLError as e:
-        print(f"Chyba pri odosielaní ntfy notifikácie: {e}")
-
-
-def main() -> None:
-    previous_state = load_state()
-    current_state = {}
-
-    for name, url in URLS.items():
-        try:
-            html = fetch_page(url)
-            status = detect_stock(html)
-        except Exception as e:
-            print(f"[{name}] Chyba pri načítaní stránky: {e}")
-            status = previous_state.get(name, "unknown")
-
-        current_state[name] = status
-        old_status = previous_state.get(name)
-        print(f"[{name}] Stav: {status} (predošlý: {old_status})")
-
-        if status == "in_stock" and old_status != "in_stock":
-            send_ntfy(
-                title=f"SK
+        data
