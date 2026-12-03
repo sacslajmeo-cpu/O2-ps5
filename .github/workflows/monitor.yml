@@ -20,7 +20,7 @@ jobs:
 
       - run: pip install beautifulsoup4
 
-      - run: python Check.py
+      - run: python check.py
 
       - name: Save updated state
         run: |
