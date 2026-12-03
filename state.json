@@ -2,11 +2,15 @@
   "PS5 Slim Digital": {
     "status": "out_of_stock",
     "eshop_in_stock": false,
+    "eshop_label": "Docasne nedostupny",
+    "store_count": 0,
     "stores": []
   },
   "PS5 Slim Bundle": {
-    "status": "unknown",
+    "status": "out_of_stock",
     "eshop_in_stock": false,
+    "eshop_label": "Nedostupny v e-shope",
+    "store_count": 0,
     "stores": []
   }
 }
