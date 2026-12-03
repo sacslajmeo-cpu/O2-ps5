@@ -7,8 +7,8 @@ from bs4 import BeautifulSoup
 from playwright.sync_api import sync_playwright
 
 URLS = {
-    "PS5 Slim Digital": "https://www.o2.sk/e-shop/produkt/sony-playstation-5-digital-d-chassis-slim#open-stock-modal",
-    "PS5 Slim Bundle": "https://www.o2.sk/e-shop/produkt/sony-playstation-5-slim-plus-dualsense-white-plus-dobijacia-stanica#open-stock-modal",
+    "PS5 Slim Digital": "https://www.o2.sk/e-shop/produkt/sony-playstation-5-digital-d-chassis-slim",
+    "PS5 Slim Bundle": "https://www.o2.sk/e-shop/produkt/sony-playstation-5-slim-plus-dualsense-white-plus-dobijacia-stanica",
 }
 
 STATE_FILE = "state.json"
@@ -21,19 +21,20 @@ def clean_text(value):
 
 
 def dismiss_cookies(page):
-    cookie_selectors = [
+    selectors = [
         "button:has-text('Prijať všetko')",
         "button:has-text('Súhlasím')",
         "button:has-text('Povoliť všetko')",
         "button:has-text('Odmietnuť všetko')",
+        "[id*='cookie'] button",
     ]
-    for sel in cookie_selectors:
+    for sel in selectors:
         try:
             btn = page.locator(sel)
             if btn.count() > 0 and btn.first.is_visible():
                 btn.first.click(timeout=2000)
-                page.wait_for_timeout(500)
-                break
+                page.wait_for_timeout(800)
+                return
         except Exception:
             pass
 
@@ -46,11 +47,13 @@ def parse_stores_from_html(html):
 
     for i, line in enumerate(lines):
         low = line.lower()
-        if "odberu" in low and "nedostupn" not in low:
+        if ("odberu" in low or "skladom" in low) and "nedostupn" not in low and "e-shop" not in low:
+            if "(" not in line and "hod" not in low and "ihneď" not in low and "zajtra" not in low:
+                continue
             name = lines[i - 2] if i >= 2 else "Predajna"
             address = lines[i - 1] if i >= 1 else ""
             qty_match = re.search(r"\((\d+\s*ks)\)", line, re.IGNORECASE)
-            qty = qty_match.group(1) if qty_match else "neznamy pocet ks"
+            qty = qty_match.group(1) if qty_match else "1 ks"
             pickup = re.sub(r"\(\d+\s*ks\)", "", line, flags=re.IGNORECASE).strip()
 
             key = (name, pickup, qty)
@@ -68,9 +71,10 @@ def parse_stores_from_html(html):
 
 
 def inspect_product(page, url):
-    page.goto(url, wait_until="networkidle", timeout=45000)
-    page.wait_for_timeout(1500)
+    page.goto(url, wait_until="domcontentloaded", timeout=45000)
+    page.wait_for_timeout(2500)
     dismiss_cookies(page)
+    page.wait_for_timeout(2000)
 
     body_text = clean_text(page.locator("body").inner_text())
     low_body = body_text.lower()
@@ -86,17 +90,32 @@ def inspect_product(page, url):
     elif "dočasne nedostupný" in low_body:
         eshop_label = "Docasne nedostupny"
 
-    store_count_match = re.search(r"dostupn[ýá]\s+v\s+(\d+)\s+predajniach", low_body)
+    store_count_match = re.search(r"(\d+)\s+predajniach", low_body)
     parsed_count = int(store_count_match.group(1)) if store_count_match else 0
 
-    if "dostupnosť tovaru" not in low_body and (parsed_count > 0 or "predajniach" in low_body):
-        triggers = page.locator("text=/predajniach/i")
-        if triggers.count() > 0:
-            try:
-                triggers.first.click(timeout=5000)
-                page.wait_for_timeout(1500)
-            except Exception:
-                pass
+    clicked = False
+    for sel in [
+        "a:has-text('predajniach')",
+        "button:has-text('predajniach')",
+        "text=/\\d+\\s+predajniach/i",
+        "text=/predajniach/i",
+    ]:
+        try:
+            loc = page.locator(sel)
+            if loc.count() > 0:
+                loc.first.click(timeout=4000, force=True)
+                clicked = True
+                page.wait_for_timeout(2500)
+                break
+        except Exception:
+            pass
+
+    if not clicked and parsed_count > 0:
+        try:
+            page.goto(url + "#open-stock-modal", wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_timeout(2500)
+        except Exception:
+            pass
 
     stores = parse_stores_from_html(page.content())
     total_stores = max(parsed_count, len(stores))
@@ -134,7 +153,7 @@ def build_report_text(result):
                     "- " + s["store"] + " | " + s["pickup_time"] + " | " + s["qty"]
                 )
         else:
-            lines.append("- Dostupne na " + str(count) + " predajniach (detail sa nenacital)")
+            lines.append("- Dostupne na " + str(count) + " predajniach (detail modalu sa nenacital)")
     else:
         lines.append("Predajne (0): nedostupne")
 
@@ -184,7 +203,10 @@ def main():
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
-        context = browser.new_context(locale="sk-SK")
+        context = browser.new_context(
+            locale="sk-SK",
+            viewport={"width": 1280, "height": 900},
+        )
         page = context.new_page()
 
         for name, url in URLS.items():
