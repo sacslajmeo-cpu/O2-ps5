@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 from playwright.sync_api import sync_playwright
@@ -108,8 +109,7 @@ def send_ntfy(title, message, url):
         print("Chyba ntfy: " + str(e))
 
 
-def main():
-    previous_state = load_state()
+def run_once(previous_state):
     current_state = {}
 
     with sync_playwright() as p:
@@ -144,7 +144,21 @@ def main():
 
         browser.close()
 
-    save_state(current_state)
+    return current_state
+
+
+def main():
+    state = load_state()
+    rounds = 4
+    sleep_seconds = 60
+
+    for i in range(rounds):
+        print("Kontrola " + str(i + 1) + "/" + str(rounds))
+        state = run_once(state)
+        if i < rounds - 1:
+            time.sleep(sleep_seconds)
+
+    save_state(state)
 
 
 if __name__ == "__main__":
