@@ -11,7 +11,7 @@ URLS = {
 }
 
 STATE_FILE = "state.json"
-NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "o2-ps5-monitor-sk")
+NTFY_TOPIC = "slajm-ps5-o2-7391"
 NTFY_URL = "https://ntfy.sh/" + NTFY_TOPIC
 
 
