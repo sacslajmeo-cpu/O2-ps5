@@ -57,42 +57,8 @@ def parse_eshop_status(low_body):
     return False, "nie"
 
 
-def is_blue_or_clickable(locator):
-    js_code = (
-        "(el) => {"
-        "let cur = el;"
-        "let clickable = false;"
-        "let blue = false;"
-        "for (let i = 0; i < 4 && cur; i++) {"
-        "const tag = (cur.tagName || '').toLowerCase();"
-        "const style = window.getComputedStyle(cur);"
-        "const role = (cur.getAttribute('role') || '').toLowerCase();"
-        "if (tag === 'a' || tag === 'button' || role === 'button' || cur.hasAttribute('onclick') || style.cursor === 'pointer') {"
-        "clickable = true;"
-        "}"
-        "const color = style.color || '';"
-        "const m = color.match(/rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)/i);"
-        "if (m) {"
-        "const r = parseInt(m[1], 10);"
-        "const b = parseInt(m[3], 10);"
-        "if (b > r + 40 && b > 110) {"
-        "blue = true;"
-        "}"
-        "}"
-        "cur = cur.parentElement;"
-        "}"
-        "return { clickable: clickable, blue: blue };"
-        "}"
-    )
-    try:
-        info = locator.evaluate(js_code)
-        return bool(info.get("clickable") or info.get("blue"))
-    except Exception:
-        return False
-
-
 def click_store_link(page):
-    store_text_patterns = [
+    patterns = [
         re.compile(r"dostupn[ýá]\s+v\s+\d+\s+predajniach", re.IGNORECASE),
         re.compile(r"dostupn[ýá]\s+v\s+1\s+predajni", re.IGNORECASE),
         re.compile(r"\bv\s+\d+\s+predajniach\b", re.IGNORECASE),
@@ -100,15 +66,13 @@ def click_store_link(page):
         re.compile(r"predajniach|predajni", re.IGNORECASE),
     ]
 
-    for pat in store_text_patterns:
+    for pat in patterns:
         try:
             loc = page.get_by_text(pat)
             cnt = min(loc.count(), 8)
             for idx in range(cnt):
                 target = loc.nth(idx)
                 if not target.is_visible():
-                    continue
-                if pat.pattern.startswith("predajniach") and not is_blue_or_clickable(target):
                     continue
                 target.scroll_into_view_if_needed(timeout=1500)
                 try:
@@ -143,6 +107,30 @@ def click_store_link(page):
     return False
 
 
+def find_store_name(lines, idx):
+    skip_exact = {"dostupnosť tovaru", "osobný odber na predajni", "vyhľadať predajňu"}
+    skip_prefixes = ("ihneď k odberu", "k odberu zajtra", "k odberu", "nedostupný")
+
+    for back in range(1, 4):
+        pos = idx - back
+        if pos < 0:
+            break
+        cand = lines[pos]
+        low_cand = cand.lower()
+        if low_cand in skip_exact:
+            continue
+        if any(low_cand.startswith(p) for p in skip_prefixes):
+            continue
+        if re.fullmatch(r"\d+", cand):
+            continue
+        if re.search(r"\b\d{3}\s?\d{2}\b", cand) and pos - 1 >= 0:
+            prev_cand = lines[pos - 1]
+            if prev_cand and not any(prev_cand.lower().startswith(p) for p in skip_prefixes):
+                return prev_cand
+        return cand
+    return ""
+
+
 def extract_stores(page, low_body):
     available_stores = []
 
@@ -163,34 +151,15 @@ def extract_stores(page, low_body):
         try:
             modal_loc = page.locator("[role='dialog'], [class*='modal'], [class*='drawer']").last
             if modal_loc.count() > 0 and modal_loc.is_visible():
-                raw_modal_text = modal_loc.inner_text()
-                lines = [clean_text(line) for line in raw_modal_text.splitlines() if clean_text(line)]
-
-                status_keywords = ("ihneď k odberu", "k odberu zajtra", "k odberu", "nedostupný")
+                raw_text = modal_loc.inner_text()
+                lines = [clean_text(x) for x in raw_text.splitlines() if clean_text(x)]
                 seen = set()
 
                 for idx, line in enumerate(lines):
                     low_line = line.lower()
-                    if any(k in low_line for k in ("ihneď k odberu", "k odberu zajtra", "k odberu")) and "nedostupný" not in low_line:
-                        store_name = ""
-                        for back in range(1, 4):
-                            if idx - back >= 0:
-                                candidate = lines[idx - back]
-                                low_cand = candidate.lower()
-                                if low_cand in ("dostupnosť tovaru", "osobný odber na predajni", "vyhľadať predajňu"):
-                                    continue
-                                if any(low_cand.startswith(prefix) for prefix in status_keywords):
-                                    continue
-                                if re.fullmatch(r"\d+", candidate):
-                                    continue
-                                if re.search(r"\b\d{3}\s?\d{2}\b", candidate) and idx - back - 1 >= 0:
-                                    prev_cand = clean_text(lines[idx - back - 1])
-                                    if prev_cand and not any(prev_cand.lower().startswith(p) for p in status_keywords):
-                                        store_name = prev_cand
-                                        break
-                                store_name = candidate
-                                break
-
+                    is_avail = any(k in low_line for k in ("ihneď k odberu", "k odberu zajtra", "k odberu"))
+                    if is_avail and "nedostupný" not in low_line:
+                        store_name = find_store_name(lines, idx)
                         label = (store_name + " - " + line) if store_name else line
                         if label not in seen:
                             seen.add(label)
@@ -243,137 +212,4 @@ def format_state_block(state_obj):
     eshop_detail = state_obj.get("eshop_detail") or (
         "ano" if state_obj.get("eshop_in_stock") else "nie"
     )
-    count = state_obj.get("store_count", 0)
-    stores = state_obj.get("stores") or []
-
-    lines = [
-        "E-shop: " + eshop_detail,
-        "Predajne: " + str(count),
-    ]
-    if stores:
-        for s in stores:
-            lines.append("- " + s)
-    else:
-        lines.append("- ziadne")
-    return "\n".join(lines)
-
-
-def format_change_message(old_obj, new_obj):
-    return (
-        "TERAZ:\n" + format_state_block(new_obj) + "\n\n"
-        + "PREDTYM:\n" + format_state_block(old_obj)
-    )
-
-
-def load_state():
-    if not os.path.exists(STATE_FILE):
-        return {}
-    try:
-        with open(STATE_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
-
-
-def save_state(state):
-    with open(STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2, ensure_ascii=False)
-
-
-def send_ntfy(title, message, url):
-    safe_title = title.encode("ascii", errors="ignore").decode("ascii").strip() or "PS5 O2"
-    headers = {
-        "Title": safe_title,
-        "Priority": "high",
-        "Click": url,
-    }
-    req = urllib.request.Request(
-        NTFY_URL,
-        data=message.encode("utf-8"),
-        headers=headers,
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            resp.read()
-        print("Odoslana ntfy notifikacia: " + safe_title)
-    except urllib.error.URLError as e:
-        print("Chyba ntfy: " + str(e))
-
-
-def normalize_entry(raw_entry):
-    if not isinstance(raw_entry, dict):
-        return None
-    if "current" in raw_entry and isinstance(raw_entry["current"], dict):
-        return raw_entry["current"]
-    return raw_entry
-
-
-def run_once(state_map):
-    updated_map = {}
-
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        context = browser.new_context(
-            locale="sk-SK",
-            viewport={"width": 1280, "height": 900},
-        )
-        page = context.new_page()
-
-        for name, url in URLS.items():
-            prev_record = state_map.get(name) if isinstance(state_map.get(name), dict) else {}
-            prev_current = normalize_entry(prev_record)
-            prev_history = prev_record.get("previous") if isinstance(prev_record.get("previous"), dict) else None
-
-            try:
-                new_current = inspect_product(page, url)
-            except Exception as e:
-                print("[" + name + "] Chyba: " + str(e))
-                new_current = prev_current or {
-                    "eshop_in_stock": False,
-                    "eshop_detail": "nie",
-                    "store_count": 0,
-                    "stores": [],
-                }
-
-            print("[" + name + "]\n" + format_state_block(new_current))
-
-            if prev_current is not None and new_current != prev_current:
-                msg = format_change_message(prev_current, new_current)
-                send_ntfy(
-                    title="PS5 O2: " + name,
-                    message=msg,
-                    url=url,
-                )
-                updated_map[name] = {
-                    "current": new_current,
-                    "previous": prev_current,
-                }
-            else:
-                updated_map[name] = {
-                    "current": new_current,
-                    "previous": prev_history,
-                }
-
-        browser.close()
-
-    return updated_map
-
-
-def main():
-    state = load_state()
-    rounds = 1
-    sleep_seconds = 0
-
-    for i in range(rounds):
-        print("Kontrola " + str(i + 1) + "/" + str(rounds))
-        state = run_once(state)
-        if i < rounds - 1:
-            time.sleep(sleep_seconds)
-
-    save_state(state)
-
-
-if __name__ == "__main__":
-    main()
+    count = state_obj.get("store
