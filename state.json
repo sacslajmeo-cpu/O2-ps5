@@ -1,10 +1,26 @@
 {
   "PS5 Slim Digital": {
-    "eshop_in_stock": false,
-    "store_count": 0
+    "current": {
+      "eshop_in_stock": false,
+      "eshop_detail": "nie",
+      "store_count": 0,
+      "stores": []
+    },
+    "previous": {
+      "eshop_in_stock": false,
+      "store_count": 0
+    }
   },
   "PS5 Slim Bundle": {
-    "eshop_in_stock": false,
-    "store_count": 0
+    "current": {
+      "eshop_in_stock": false,
+      "eshop_detail": "nie",
+      "store_count": 0,
+      "stores": []
+    },
+    "previous": {
+      "eshop_in_stock": false,
+      "store_count": 0
+    }
   }
 }
